@@ -1549,6 +1549,7 @@ def build_proposal_payload(
     queue_token: Optional[str],
     stable_id: str,
     variant_id: str,
+    variant_price: str,
     proposal_id: str,
     currency: str,
     country: str,
@@ -1571,10 +1572,14 @@ def build_proposal_payload(
                         },
                         "options": {},
                     },
-                    "targetMerchandiseLines": {"any": True},
+                    "targetMerchandiseLines": {
+                        "lines": [{"stableId": stable_id}],
+                    },
                     "deliveryMethodTypes": ["SHIPPING"],
-                    "expectedTotalPrice": {"any": True},
-                    "destinationChanged": True,
+                    "expectedTotalPrice": {
+                        "value": {"amount": variant_price, "currencyCode": currency},
+                    },
+                    "destinationChanged": False,
                 }],
                 "noDeliveryRequired": [],
                 "useProgressiveRates": False,
@@ -2263,6 +2268,7 @@ async def send_proposal(client: AsyncTLSClient, context: CheckoutContext, *,
         queue_token=queue_token,
         stable_id=context.stable_id,
         variant_id=context.variant_id,
+        variant_price=context.variant_price,
         proposal_id=context.proposal_id,
         currency=context.currency,
         country=context.country,
@@ -2291,6 +2297,7 @@ async def send_proposal(client: AsyncTLSClient, context: CheckoutContext, *,
                 queue_token=queue_token,
                 stable_id=context.stable_id,
                 variant_id=context.variant_id,
+                variant_price=context.variant_price,
                 proposal_id=context.proposal_id,
                 currency=context.currency,
                 country=context.country,
@@ -2795,7 +2802,7 @@ async def run_checkout_for_card_async(shop_url: str, card_entry: str,
         return make_result(card_entry, shop_url or "", site,
                            CheckStatus.ERROR,
                            code="INVALID_SHOP_URL",
-                           response=str(exc), step=Step.SHOP)
+                           response=str(exc), step=Step.VALIDATE)
 
     result: CheckResult
     try:
@@ -3173,8 +3180,7 @@ def render(attempt: Attempt, card: str, site: str, elapsed: float) -> JSONRespon
 
     status = attempt.status
     bot_status = BOT_STATUS.get(status, "SiteError")
-
-    code = _clean_text(attempt.code, 160) or "UNKNOWN"
+    code = _clean_text(attempt.code, 400) or "UNKNOWN"
     if status == "charged":
         code = "ORDER_PLACED"
     elif status == "approved" and "3DS" in code.upper():
