@@ -3,4 +3,3 @@ uvicorn[standard]
 gunicorn
 curl_cffi
 psutil
-aiohttp
