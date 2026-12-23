@@ -272,19 +272,28 @@ _PRODUCT_FEEDS = (
 )
 
 
-async def fetch_product_feed(client: "AsyncTLSClient", shop_url: str) -> List[Dict[str, Any]]:
+async def fetch_product_feed(
+    client: "AsyncTLSClient", shop_url: str
+) -> Tuple[List[Dict[str, Any]], int]:
     """Merge both public product feeds (deduplicated) using the request's client.
 
-    Uses the same TLS session and proxy as the checkout, so geo/currency and
-    egress IP stay consistent across the whole check.
+    Returns ``(products, block_status)``. ``block_status`` is the HTTP status of
+    the last feed that refused us (403/429/430) or 0 when every feed answered.
+    A blocked feed must never be read as an empty catalogue.
     """
     merged: Dict[Any, Dict[str, Any]] = {}
-    for path in _PRODUCT_FEEDS:
+    block_status = 0
+    for index, path in enumerate(_PRODUCT_FEEDS):
+        if index:
+            # Back-to-back feed hits are what trips Shopify's 429.
+            await _pace()
         try:
             response = await client.get_json(f"{shop_url}{path}")
         except Exception:
             continue
         if response.status_code != HTTP_OK:
+            if response.status_code in (403, 429, 430):
+                block_status = response.status_code
             continue
         try:
             payload = response.json()
@@ -293,7 +302,7 @@ async def fetch_product_feed(client: "AsyncTLSClient", shop_url: str) -> List[Di
         for product in (payload.get("products", []) if isinstance(payload, dict) else []):
             if isinstance(product, dict) and product.get("id") is not None:
                 merged[product["id"]] = product
-    return list(merged.values())
+    return list(merged.values()), block_status
 
 
 MIN_PRODUCT_PRICE = _env_float("MIN_PRODUCT_PRICE", 0.01)
@@ -1944,20 +1953,20 @@ def _looks_like_html(body: str, content_type: str = "") -> bool:
 
 async def _fetch_products_page(client: AsyncTLSClient, shop_url: str, page: int) -> List[Dict[str, Any]]:
     url = f"{shop_url}/products.json?limit=250&page={page}"
-    for attempt in range(2):
+    for attempt in range(3):
         response = await client.get_json(url)
         if response.status_code == 430:
             raise StepError(Step.PRODUCT, "products.json returned 430 (security block)",
                             retryable=False)
         if response.status_code == 429:
-            if attempt:
-                raise StepError(Step.PRODUCT, "no products found in shop feed",
-                                retryable=False)
+            if attempt == 2:
+                raise StepError(Step.PRODUCT,
+                                "products.json rate limited (429) after retries",
+                                retryable=True)
             retry_after = response.headers.get("Retry-After", "3")
             try:
-                # Never sleep past the checkout budget: a long Retry-After is
-                # a SiteError, not a reason to blow the deadline.
-                wait = max(0, min(int(retry_after), 5))
+                # Never sleep past the checkout budget.
+                wait = max(1, min(int(retry_after), 8))
             except (TypeError, ValueError):
                 wait = 3
             await asyncio.sleep(wait)
@@ -2000,8 +2009,8 @@ async def _fetch_products_page(client: AsyncTLSClient, shop_url: str, page: int)
 
         products = payload.get("products")
         return [p for p in _as_list(products) if isinstance(p, dict)]
-    raise StepError(Step.PRODUCT, "no products found in shop feed",
-                    retryable=False)
+    raise StepError(Step.PRODUCT, "products.json returned no usable pages",
+                    retryable=True)
 
 
 async def find_cheapest_product(client: AsyncTLSClient, shop_url: str,
@@ -2009,15 +2018,42 @@ async def find_cheapest_product(client: AsyncTLSClient, shop_url: str,
                                 max_price: float = MAX_PRODUCT_PRICE
                                 ) -> Tuple[str, str, str, str, str]:
     # Fresh lookup every time — no cached verdicts.
+    fast: List[Dict[str, Any]] = []
+    block_status = 0
     try:
-        fast = await fetch_product_feed(client, shop_url)
+        fast, block_status = await fetch_product_feed(client, shop_url)
+    except Exception:
+        fast, block_status = [], 0
+
+    if fast:
+        best_fast = (_best_variant(fast, min_price, max_price)
+                     or _best_variant(fast, min_price, float("inf")))
+        if best_fast:
+            return best_fast
+        # The feed answered with a real catalogue, just nothing in range.
+        raise StepError(Step.PRODUCT,
+                        f"no products in price range at {shop_url}",
+                        retryable=False)
+
+    if block_status in (403, 429, 430):
+        # One paced re-read before declaring the shop unreadable: a burst from
+        # the same egress IP is what trips the limit, and the retry usually lands.
+        await asyncio.sleep(4 if block_status == 429 else 1)
+        try:
+            fast, block_status = await fetch_product_feed(client, shop_url)
+        except Exception:
+            fast = []
         if fast:
-            best_fast = _best_variant(fast, min_price, max_price) or \
-                        _best_variant(fast, min_price, float("inf"))
+            best_fast = (_best_variant(fast, min_price, max_price)
+                         or _best_variant(fast, min_price, float("inf")))
             if best_fast:
                 return best_fast
-    except Exception:
-        pass
+        if block_status in (403, 429, 430):
+            raise StepError(
+                Step.PRODUCT,
+                f"products.json blocked ({block_status}) at {shop_url}",
+                retryable=(block_status == 429),
+            )
 
     candidate: Optional[Tuple[str, str, str, str, str]] = None
     fallback: Optional[Tuple[str, str, str, str, str]] = None
