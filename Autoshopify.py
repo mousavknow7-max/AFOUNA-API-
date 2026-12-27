@@ -507,7 +507,7 @@ async def process_card(cc, mes, ano, cvv, site_url, variant_id=None, proxy_str=N
             
             for i in range(1):
                 response, resp_text, captcha_solved = await make_graphql_request_with_captcha_handling(
-                    session, graphql_url, params, headers, json_data, checkout_url, max_retries=1
+                    session, graphql_url, params, headers, json_data, checkout_url, max_retries=0
                 )
             
             if not response:
