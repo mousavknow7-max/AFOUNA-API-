@@ -440,7 +440,6 @@ async def process_card(cc, mes, ano, cvv, site_url, variant_id=None, proxy_str=N
                         }],
                         'noDeliveryRequired': [],
                         'useProgressiveRates': False,
-                        'prefetchShippingRatesStrategy': None,
                         'supportsSplitShipping': True
                     },
                     'deliveryExpectations': {'deliveryExpectationLines': []},
@@ -738,7 +737,6 @@ async def process_card(cc, mes, ano, cvv, site_url, variant_id=None, proxy_str=N
                         }],
                         'noDeliveryRequired': [],
                         'useProgressiveRates': True,
-                        'prefetchShippingRatesStrategy': None,
                         'supportsSplitShipping': True
                     },
                     'merchandise': {
