@@ -246,7 +246,7 @@ def extract_clean_response(message):
         if "_" in first_word and first_word.isupper():
             return first_word
     
-    return message[:50]
+    return message[:500]
 
 async def process_card(cc, mes, ano, cvv, site_url, variant_id=None, proxy_str=None):
     gateway = "UNKNOWN"
@@ -904,7 +904,7 @@ async def process_card(cc, mes, ano, cvv, site_url, variant_id=None, proxy_str=N
                     return False, "No receipt ID", gateway, total_price, currency
                 
             except json.JSONDecodeError:
-                return False, f"Invalid JSON in submit response: {text[:100]}", gateway, total_price, currency
+                return False, f"Invalid JSON in submit response: {text[:500]}", gateway, total_price, currency
             except Exception as e:
                 return False, f"Error parsing submit: {str(e)}", gateway, total_price, currency
 
