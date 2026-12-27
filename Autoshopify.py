@@ -293,7 +293,7 @@ async def process_card(cc, mes, ano, cvv, site_url, variant_id=None, proxy_str=N
             variant_id = info['variant_id']
 
         connector = aiohttp.TCPConnector(ssl=False)
-        timeout = aiohttp.ClientTimeout(total=30)
+        timeout = aiohttp.ClientTimeout(total=25)
         
         async with aiohttp.ClientSession(connector=connector, timeout=timeout) as session:
             url = ourl
@@ -505,12 +505,10 @@ async def process_card(cc, mes, ano, cvv, site_url, variant_id=None, proxy_str=N
 
             graphql_url = f'https://{urlparse(ourl).netloc}/checkouts/unstable/graphql'
             
-            for i in range(2):
+            for i in range(1):
                 response, resp_text, captcha_solved = await make_graphql_request_with_captcha_handling(
                     session, graphql_url, params, headers, json_data, checkout_url, max_retries=1
                 )
-                if i == 0:
-                    await asyncio.sleep(3)
             
             if not response:
                 return False, f"Request failed: {resp_text}", gateway, total_price, currency
@@ -915,7 +913,7 @@ async def process_card(cc, mes, ano, cvv, site_url, variant_id=None, proxy_str=N
 
             await asyncio.sleep(3)
             
-            for i in range(4):
+            for i in range(2):
                 response, final_text, captcha_solved = await make_graphql_request_with_captcha_handling(
                     session, graphql_url, params, headers, poll_json_data, 
                     checkout_url, max_retries=1
